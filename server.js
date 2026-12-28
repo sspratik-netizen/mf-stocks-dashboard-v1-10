@@ -1,5 +1,6 @@
 const express = require("express");
 const path = require("path");
+const fs = require("fs");
 const config = require("./config/categories");
 const schemeOverrides = require("./config/schemeOverrides");
 const indexConfig = require("./config/indices");
@@ -502,6 +503,25 @@ async function fetchNseConstituents(indexName) {
     } catch (e) {
       lastError = e;
       console.warn(`[constituents] ${key} source failed: ${e.message}`);
+    }
+  }
+
+  // Last-resort bundled snapshot: keeps Sector Strength available when Render
+  // cannot reach the NSE/Nifty Indices hosts (HTTP 403/network restrictions).
+  if (key === "NIFTY 500") {
+    try {
+      const bundledPath = path.join(__dirname, "data", "nifty500.csv");
+      const csvText = fs.readFileSync(bundledPath, "utf8");
+      const symbols = parseConstituentCsv(csvText);
+      if (symbols.length >= 400) {
+        const data = { symbols, source: `Bundled Nifty 500 fallback snapshot (${symbols.length} constituents)` };
+        constituentCache.set(key, { timestamp: Date.now(), data });
+        console.warn(`[constituents] Using bundled NIFTY 500 fallback with ${symbols.length} constituents`);
+        return data;
+      }
+      throw new Error(`Bundled Nifty 500 file contains only ${symbols.length} constituents`);
+    } catch (e) {
+      console.warn(`[constituents] Bundled NIFTY 500 fallback failed: ${e.message}`);
     }
   }
 
