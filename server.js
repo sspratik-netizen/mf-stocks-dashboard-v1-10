@@ -506,6 +506,24 @@ async function fetchNseConstituents(indexName) {
     }
   }
 
+  // Bundled Nifty 100 snapshot is also used by Market Breadth when both
+  // official constituent hosts reject requests from the Render datacentre.
+  if (key === "NIFTY 100") {
+    try {
+      const bundledPath = path.join(__dirname, "data", "nifty100.csv");
+      const symbols = parseConstituentCsv(fs.readFileSync(bundledPath, "utf8"));
+      if (symbols.length >= 90) {
+        const data = { symbols, source: `Bundled Nifty 100 fallback snapshot (${symbols.length} constituents)` };
+        constituentCache.set(key, { timestamp: Date.now(), data });
+        console.warn(`[constituents] Using bundled NIFTY 100 fallback with ${symbols.length} constituents`);
+        return data;
+      }
+      throw new Error(`Bundled Nifty 100 file contains only ${symbols.length} constituents`);
+    } catch (e) {
+      console.warn(`[constituents] Bundled NIFTY 100 fallback failed: ${e.message}`);
+    }
+  }
+
   // Last-resort bundled snapshot: keeps Sector Strength available when Render
   // cannot reach the NSE/Nifty Indices hosts (HTTP 403/network restrictions).
   if (key === "NIFTY 500") {
@@ -633,6 +651,21 @@ async function fetchNiftyIndexHistory(indexName, days = 800) {
     } catch (e) {
       lastError = e;
       if (attempt < 3) await new Promise(r => setTimeout(r, 1000 * Math.pow(2, attempt)));
+    }
+  }
+  // If niftyindices.com is blocked, use the matching Yahoo index ticker as
+  // a benchmark fallback. This preserves RS55 calculations for supported indices.
+  const yahooTicker = BREADTH_SOURCES[String(indexName || "").trim().toUpperCase()]?.yahoo;
+  if (yahooTicker) {
+    try {
+      const rows = await fetchYahooHistory(yahooTicker, days);
+      if (rows.length >= 100) {
+        console.warn(`[breadth] Using Yahoo benchmark fallback for ${indexName} (${yahooTicker})`);
+        return rows;
+      }
+      throw new Error(`Only ${rows.length} Yahoo benchmark rows for ${indexName}`);
+    } catch (fallbackError) {
+      lastError = new Error(`${lastError?.message || "Nifty history unavailable"}; Yahoo fallback: ${fallbackError.message}`);
     }
   }
   throw new Error(`${indexName}: ${lastError?.message || "Nifty index history unavailable"}`);
