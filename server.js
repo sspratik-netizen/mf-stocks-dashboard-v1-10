@@ -463,42 +463,56 @@ async function fetchNseConstituents(indexName) {
   const cached = constituentCache.get(key);
   if (cached && Date.now() - cached.timestamp < 24 * 60 * 60 * 1000) return cached.data;
 
-  const url = `${NIFTY_INDICES_BASE}/${source.csv}`;
+  const urls = [`${NIFTY_INDICES_BASE}/${source.csv}`];
+  // Render datacentres can receive HTTP 403 from niftyindices.com. Keep the
+  // primary official source, then use the NSE archives and a checked-in-style
+  // public CSV mirror for Nifty 500 so sector/breadth pages remain available.
+  if (key === "NIFTY 500") {
+    urls.push(
+      "https://nsearchives.nseindia.com/content/indices/ind_nifty500list.csv",
+      "https://raw.githubusercontent.com/Yash-ssj/quant-asset-mgmt/main/ind_nifty500list.csv"
+    );
+  }
+
   let lastError = null;
-  for (let attempt = 0; attempt < 2; attempt++) {
+  for (const url of urls) {
     try {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 20000);
-      const response = await fetch(url, {
-        signal: controller.signal,
-        headers: {
-          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/151 Safari/537.36",
-          "Accept": "text/csv,text/plain,*/*",
-          "Referer": "https://www.niftyindices.com/"
-        }
-      });
-      clearTimeout(timer);
-      if (!response.ok) throw new Error(`Nifty Indices CSV HTTP ${response.status}`);
-      const text = await response.text();
-      const symbols = parseConstituentCsv(text);
-      if (!symbols.length) throw new Error("Nifty Indices CSV returned no constituents");
-      const data = { symbols, source: `NSE Indices public constituent CSV (${source.csv})` };
+      const timer = setTimeout(() => controller.abort(), 12000);
+      let response;
+      try {
+        response = await fetch(url, {
+          signal: controller.signal,
+          headers: {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/122 Safari/537.36",
+            "Accept": "text/csv,text/plain,*/*",
+            "Referer": url.includes("niftyindices.com") ? "https://www.niftyindices.com/" : "https://www.nseindia.com/"
+          }
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+      if (!response.ok) throw new Error(`Constituent CSV HTTP ${response.status} from ${new URL(url).hostname}`);
+      const csvText = await response.text();
+      const symbols = parseConstituentCsv(csvText);
+      if (!symbols.length) throw new Error("Constituent CSV returned no constituents");
+      const data = { symbols, source: `Constituent CSV (${new URL(url).hostname}; ${source.csv})` };
       constituentCache.set(key, { timestamp: Date.now(), data });
       return data;
     } catch (e) {
       lastError = e;
-      await new Promise(r => setTimeout(r, 500));
+      console.warn(`[constituents] ${key} source failed: ${e.message}`);
     }
   }
 
-  // Keep Nifty 50 usable if the external CSV is temporarily unavailable.
   if (key === "NIFTY 50" && Array.isArray(nifty50Fallback) && nifty50Fallback.length) {
     const symbols = nifty50Fallback.map(x => Array.isArray(x) ? x : [x, x, ""]);
-    return { symbols, source: "Built-in Nifty 50 fallback" };
+    const data = { symbols, source: "Built-in Nifty 50 fallback" };
+    constituentCache.set(key, { timestamp: Date.now(), data });
+    return data;
   }
-  throw new Error(`Unable to fetch ${key} constituents: ${lastError?.message || "unknown error"}`);
+  throw new Error(`Unable to fetch ${key} constituents from primary or fallback sources: ${lastError?.message || "unknown error"}`);
 }
-
 
 // Shared Yahoo Finance historical-price loader used by Market Breadth and Pattern Scanner.
 // v1.7.2: restored the missing function and added retry/backoff for Yahoo throttling.
