@@ -3001,11 +3001,15 @@ async function getSectorStrengthData(refresh=false){
   // shown honestly as analysed/total when a symbol has insufficient price history.
   const records=await runWithConcurrency(universe, async x=>{
     try {
-      const d=await getStockHistory(x.symbol);
-      const stats=stockStats(d.rows);
+      // SMA200 and 6-month momentum need about 1 year of sessions, not 5 years.
+      // Shorter history reduces Yahoo payload and makes the Nifty 500 scan lighter.
+      const rows=await fetchYahooHistoryForNseSymbol(x.symbol, 800);
+      const stats=stockStats(rows);
       return {ok:!!stats,symbol:x.symbol,company:x.company||x.symbol,sector:x.sector,stats};
-    } catch(_) { return {ok:false,symbol:x.symbol,company:x.company||x.symbol,sector:x.sector}; }
-  }, 12);
+    } catch(e) {
+      return {ok:false,symbol:x.symbol,company:x.company||x.symbol,sector:x.sector,error:e.message};
+    }
+  }, 6);
 
   const grouped=new Map();
   for(const x of records){ if(!grouped.has(x.sector)) grouped.set(x.sector,[]); grouped.get(x.sector).push(x); }
